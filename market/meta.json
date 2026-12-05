@@ -1,0 +1,59 @@
+{
+  "generatedAt": "2026-12-05T13:25:55Z",
+  "regionID": 10000002,
+  "stationID": 60003760,
+  "pages": 414,
+  "pagesEmpty": 0,
+  "ordersSeen": 413786,
+  "ordersKept": 339856,
+  "types": 19242,
+  "snapshotColumns": [
+    "typeID",
+    "maxBuy",
+    "minSell",
+    "buyVolume",
+    "sellVolume",
+    "buyOrders",
+    "sellOrders",
+    "topBuyVolume",
+    "topSellVolume",
+    "topBuyAgeDays",
+    "topSellAgeDays"
+  ],
+  "sweepSeconds": 27.8,
+  "historyGeneratedAt": "2026-12-05T12:42:30Z",
+  "historyTypes": 17783,
+  "historyRequested": 17996,
+  "historyNoData": 206,
+  "historyFailed": 7,
+  "historyThrottleEvents": 0,
+  "historyWindowDays": 30,
+  "historyColumns": [
+    "typeID",
+    "avgDailyVolume",
+    "medianPrice"
+  ],
+  "historySeconds": 351.9,
+  "historyOnBook": 19244,
+  "historyKnownEmpty": 1454,
+  "depthColumns": [
+    "typeID",
+    "buyLadder",
+    "sellLadder"
+  ],
+  "depthLevels": 20,
+  "depthGeneratedAt": "2026-12-05T13:25:55Z",
+  "depthMinVolumeExcluded": 1818700141,
+  "candidateColumns": [
+    "typeID",
+    "portionSize",
+    "bestAsk",
+    "materialValue",
+    "ceilingProfit",
+    "materialCount"
+  ],
+  "candidatesGeneratedAt": "2026-12-05T13:25:56Z",
+  "candidatesConsidered": 6876,
+  "candidatesKept": 772,
+  "historyVolumeBasis": "calendar"
+}
