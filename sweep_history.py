@@ -262,7 +262,7 @@ def main():
         "historySource": "esi",
     })
     for stale in ("historyWindowEnd", "historyDaysUsed", "historyDaysMissing", "historyCarriedForward"):
-        meta.pop(stale, None)   # keys only the EVE Ref run writes
+        meta.pop(stale, None)   # keys only the EVE Ref run writes; left behind they would describe a window this ESI run did not use
     with open(meta_path, "w") as f:
         json.dump(meta, f, indent=2)
 

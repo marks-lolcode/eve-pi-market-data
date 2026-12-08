@@ -5,9 +5,10 @@
 # source=esi. The 03:40 UTC cron time no longer matters (EVE Ref days are complete about 2 days after their date).
 #
 # Daily trailing-30-day traded volume and median price for every type currently
-# on the Jita 4-4 book. Runs daily because ESI's history data only changes
-# daily — and because it costs one request per type (~18,800 of them), which is
-# exactly why this cannot run inside Apps Script.
+# on the Jita 4-4 book. Runs daily because history only changes daily. The default
+# source is EVE Ref's daily archives (31 requests); the ESI fallback costs one
+# request per type (~18,800 of them), which is exactly why that path cannot run
+# inside Apps Script.
 #
 # Depends on the order sweep: it reads market/jitaSnapshot.json for the type
 # list, so it checks out whatever the hourly job last published, adds
@@ -55,10 +56,12 @@ jobs:
           SOURCE: ${{ github.event.inputs.source || 'everef' }}
         run: |
           if [ "$SOURCE" = "everef" ]; then
-            if python3 sweep_history_everef.py; then
+            rc=0
+            python3 sweep_history_everef.py || rc=$?
+            if [ "$rc" -eq 0 ]; then
               exit 0
             fi
-            echo "::warning::EVE Ref history failed; falling back to the ESI sweep"
+            echo "::warning::EVE Ref history exited $rc (reason is in the lines above); falling back to the ESI sweep"
           fi
           python3 sweep_history.py
 

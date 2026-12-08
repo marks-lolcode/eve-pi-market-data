@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-# sweep_history_everef.py — v1.0 — Last updated 2026-12-08
+# sweep_history_everef.py — v1.1 — Last updated 2026-12-08
+#
+# v1.1 (PR #6 review): the archive header is checked (a schema change refuses the day); the volume divisor is the days actually
+# loaded (an unusable day is a gap, not a zero-trade day); the types-with-trades floor and a 90%-of-previous-publish rule are
+# checked BEFORE carried rows are added; a newest usable day older than MAX_LAG_DAYS (4) refuses (EVE Ref stopped publishing);
+# read_json and every accepted day log their numbers. Not done, on purpose: ESI gap fill for no-trade types (previous price is
+# carried instead) and a "stale-kept" meta marker (a refusal falls back to the ESI sweep, so nothing stale is kept).
 #
 # Trailing-30-day traded volume and median price per type for The Forge, from EVE Ref's daily
 # market-history archives instead of one ESI request per type.
@@ -57,6 +63,9 @@ USER_AGENT = os.environ.get(
     "EVEREF_USER_AGENT", "eve-pi-market-data (+https://github.com/marks-lolcode/eve-pi-market-data)"
 )
 HISTORY_COLUMNS = ["typeID", "avgDailyVolume", "medianPrice"]
+REQUIRED_COLUMNS = ["average", "date", "volume", "region_id", "type_id"]   # EVE Ref archive columns this script reads
+MAX_LAG_DAYS = int(os.environ.get("MAX_LAG_DAYS", "4"))   # newest usable day older than today - this: refuse (EVE Ref stopped publishing)
+MIN_KEPT_RATIO = float(os.environ.get("MIN_KEPT_RATIO", "0.90"))   # types with trades vs the previous publish's types with trades
 
 
 def log(msg):
@@ -97,7 +106,11 @@ def parse_day(text_rows, region=REGION_ID):
     out = {}
     total_rows = 0
     bad = 0
-    for r in csv.DictReader(text_rows):
+    reader = csv.DictReader(text_rows)
+    missing_cols = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
+    if missing_cols:   # a schema change must not read as "no trades": refuse the day
+        raise ValueError("archive header lacks columns %s (has %s)" % (missing_cols, reader.fieldnames))
+    for r in reader:
         total_rows += 1
         if r.get("region_id") != region:
             continue
@@ -110,7 +123,8 @@ def parse_day(text_rows, region=REGION_ID):
 
 def aggregate(days_data, window_days=WINDOW_DAYS):
     """{typeID: [typeID, avgDailyVolume, medianPrice]} from {date: {typeID: (average, volume)}}.
-    Volume is the window total / window_days (3 decimals); median is over the days the type traded."""
+    Volume is the total / window_days (3 decimals); median is over the days the type traded. main() passes the number
+    of days actually loaded, so an unusable day is a gap in the data and not a zero-trade day."""
     per_type = {}
     for d in days_data:
         for t, (avg, vol) in days_data[d].items():
@@ -163,6 +177,7 @@ def http_get(url):
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             err = e
         if attempt == RETRIES:
+            log("  %s gave up after %d attempts (%s)" % (url, attempt, err))
             raise err
         log("  %s attempt %d/%d failed (%s); waiting %.0fs" % (url, attempt, RETRIES, err, min(wait, WAIT_CAP_S)))
         time.sleep(min(wait, WAIT_CAP_S))
@@ -187,24 +202,29 @@ def fetch_day(day, expected_total):
     try:
         raw = http_get(url)
         text = bz2.decompress(raw).decode("utf-8")
+        data, total_rows, bad = parse_day(io.StringIO(text))
     except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError) as e:
         log("  %s unusable: %s" % (day, e))
         return None
-    data, total_rows, bad = parse_day(io.StringIO(text))
     if total_rows != expected_total:
         log("  %s unusable: archive has %d rows, totals.json says %d (mid-write)" % (day, total_rows, expected_total))
         return None
-    if bad:
-        log("  %s: %d forge rows skipped (unparseable number)" % (day, bad))
+    log("  %s ok: %d rows (= totals.json), %d forge types, %d forge rows skipped (unparseable number), %d bytes" % (
+        day, total_rows, len(data), bad, len(raw)))
     return data
 
 
 def read_json(path, default):
+    """Parsed JSON at path, or default when it is missing or unreadable. Every fallback is logged: a silent default here would
+    drop every carried-forward row (jitaHistory.json) or reset the provenance keys (meta.json)."""
     try:
         with open(path) as f:
             return json.load(f)
-    except (OSError, ValueError):
-        return default
+    except OSError as e:
+        log("read_json: %s not readable (%s); using the default" % (path, e))
+    except ValueError as e:
+        log("read_json: %s is not valid JSON (%s); using the default" % (path, e))
+    return default
 
 
 def main():
@@ -227,6 +247,9 @@ def main():
         len(totals), reference(totals, today), end, len(window), [str(d) for d in missing]))
     if end is None:
         raise SystemExit("no usable day in totals.json — falling back to ESI")
+    if (today - end).days > MAX_LAG_DAYS:   # the published stamp is "now", so stale data must not look fresh to the sheet
+        raise SystemExit("newest usable day %s is %d days old (> %d): EVE Ref has stopped publishing — falling back to ESI" % (
+            end, (today - end).days, MAX_LAG_DAYS))
     if len(missing) > MAX_MISSING_DAYS:
         raise SystemExit("%d of %d window days are not usable (> %d) — falling back to ESI" % (len(missing), len(window), MAX_MISSING_DAYS))
 
@@ -242,15 +265,22 @@ def main():
     if len(missing) > MAX_MISSING_DAYS:
         raise SystemExit("%d of %d window days failed to load (> %d) — falling back to ESI" % (len(missing), len(window), MAX_MISSING_DAYS))
 
-    rows = aggregate(days_data)
+    rows = aggregate(days_data, len(days_data))
     book = set(on_book)
     rows = {t: r for t, r in rows.items() if t in book}
+    traded = len(rows)
+    # Checked BEFORE carrying previous rows forward: carried rows must not be able to satisfy the floor and republish stale data.
+    prev_traded = sum(1 for r in previous.values() if r[1] > 0)
+    log("types with trades %d (floor %d); previous publish had %d with trades (min ratio %.2f)" % (traded, MIN_TYPES, prev_traded, MIN_KEPT_RATIO))
+    if traded < MIN_TYPES:
+        raise SystemExit("only %d types with trades (floor %d) — falling back to ESI" % (traded, MIN_TYPES))
+    if prev_traded and traded < MIN_KEPT_RATIO * prev_traded:
+        raise SystemExit("%d types with trades is under %.0f%% of the previous publish's %d — falling back to ESI" % (
+            traded, MIN_KEPT_RATIO * 100, prev_traded))
     added, none = carry_forward(rows, previous, on_book)
     rows.update(added)
     log("window %s..%s days used %d; types with trades %d; carried forward %d; on book with no row %d" % (
-        min(days_data), max(days_data), len(days_data), len(rows) - len(added), len(added), len(none)))
-    if len(rows) < MIN_TYPES:
-        raise SystemExit("only %d types (floor %d) — refusing to publish" % (len(rows), MIN_TYPES))
+        min(days_data), max(days_data), len(days_data), traded, len(added), len(none)))
 
     out = [rows[t] for t in sorted(rows)]
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -265,6 +295,8 @@ def main():
         "historyOnBook": len(on_book),
         "historyRequested": 0,
         "historyNoData": len(none),
+        # noHistoryTypes.json is the ESI sweep's 404 list and is left as the last ESI run wrote it, so this count is that run's.
+        # historyNoData below means "on the book with no row", which is not the same thing under EVE Ref.
         "historyKnownEmpty": meta.get("historyKnownEmpty", 0),
         "historyFailed": 0,
         "historyThrottleEvents": 0,

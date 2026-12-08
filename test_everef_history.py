@@ -77,7 +77,21 @@ class Parse(unittest.TestCase):
         self.assertEqual(bad, 1)
 
 
+class Header(unittest.TestCase):
+    def test_a_renamed_column_refuses_the_day_instead_of_reading_as_no_trades(self):
+        bad = CSV.replace("type_id", "typeID")
+        with self.assertRaises(ValueError):
+            S.parse_day(io.StringIO(bad), "10000002")
+
+    def test_an_empty_file_refuses_the_day(self):
+        with self.assertRaises(ValueError):
+            S.parse_day(io.StringIO(""), "10000002")
+
+
 class Aggregate(unittest.TestCase):
+    def test_divisor_is_the_days_loaded_so_a_gap_is_not_a_zero_trade_day(self):
+        rows = S.aggregate({D(2026, 12, 1): {34: (4.0, 300)}, D(2026, 12, 2): {34: (6.0, 300)}}, 2)
+        self.assertEqual(rows[34][1], 300.0)
     def test_volume_is_the_window_total_over_window_days_and_median_is_over_trading_days(self):
         days_data = {
             D(2026, 12, 1): {34: (4.0, 300), 36: (10.0, 30)},
