@@ -25,7 +25,7 @@ Here, both sweeps are ordinary work: the order sweep runs in about 35 seconds.
 | | In Apps Script | Here |
 |---|---|---|
 | Order sweep | 405 calls, 93 MB | 1 call, 0.84 MB |
-| Whole-market history | not possible | 1 call, ~0.4 MB |
+| Whole-market history | not possible | 31 calls (EVE Ref archives), ~19 MB read, ~25 s; ESI fallback ~18,000 calls |
 
 ## Published files
 
@@ -129,19 +129,56 @@ Same array-of-arrays shape, `historyColumns` in `meta.json`:
 [typeID, avgDailyVolume, medianPrice]
 ```
 
-`avgDailyVolume` is the units traded in the 30 calendar days before today
-divided by 30 (3 decimals; `historyVolumeBasis: "calendar"` in `meta.json`).
-ESI lists only the days a type traded, so a type that sold once in 30 days
-reads 0.033, not the mean of its last 30 trading days. `medianPrice` is the
-median of the last 30 records. A type with history but no trade in the window
-is published with volume 0. Types ESI has no history for are **omitted, not
-zeroed** — "never traded" and "traded nothing today" are different facts.
+`avgDailyVolume` is the units traded in a 30 calendar day window divided by 30
+(3 decimals; `historyVolumeBasis: "calendar"` in `meta.json`). The window is the
+30 days before today on the ESI path and the 30 days ending at
+`meta.historyWindowEnd` on the EVE Ref path (see **Source**). Only the days a type
+traded are listed, so a type that sold once in 30 days reads 0.033, not the mean
+of its last 30 trading days. `medianPrice` is the median of the last 30 records
+(ESI path) or of the days traded inside the window (EVE Ref path). A type with
+history but no trade in the window is published with volume 0. Types with no
+history at all are **omitted, not zeroed** — "never traded" and "traded nothing
+today" are different facts.
+
+**Source.** The daily run reads EVE Ref's market-history archives
+(`sweep_history_everef.py`: 30 day files of ~0.6 MB plus `totals.json`, about a
+minute) instead of one ESI request per type (~18,000 requests, ~10 minutes).
+Checked against ESI for 60 sampled types over the same window: identical.
+Differences from the ESI sweep:
+
+- The window is the 30 calendar days ending at the newest *complete* EVE Ref day
+  (`meta.historyWindowEnd`), normally 2 days behind today. A day counts as
+  complete when its `totals.json` count is at least 80% of the recent median day
+  and the archive has exactly that many rows (EVE Ref writes a day partial and
+  amends it for about 2 days).
+- `medianPrice` is the median over the days the type traded inside the window.
+- A type on the book with no trade in the window keeps its previous published
+  `medianPrice` at volume 0 (`meta.historyCarriedForward`); with no previous row
+  it is omitted.
+- Volume is divided by the number of days actually loaded: an unusable day is a
+  gap in the data, not a day with no trades.
+- The script exits non-zero, and the workflow runs the ESI sweep
+  (`sweep_history.py`) instead, when: `totals.json` is unusable; the newest
+  complete day is more than 4 days old (EVE Ref stopped publishing); more than 2
+  window days are unusable (error, mid-write, or an archive header that lacks a
+  column the script reads); fewer than 5,000 types have trades; or the types with
+  trades fall under 90% of the previous publish's. Carried-forward rows never
+  count toward those checks. `workflow_dispatch` takes `source=esi` to force the
+  ESI path.
+- `noHistoryTypes.json` is the ESI sweep's list and the EVE Ref run leaves it
+  untouched; `historyKnownEmpty` is therefore the last ESI run's count, and
+  `historyNoData` is "on the book with no row".
 
 ### `meta.json`
 
 Provenance and a freshness stamp for both files: `generatedAt`,
 `historyGeneratedAt`, `historyVolumeBasis`, `types`, `ordersSeen`, `ordersKept`,
-`pages`, the column orders, and sweep durations. Consumers should read this first and skip the
+`pages`, the column orders, and sweep durations. History provenance:
+`historySource` (`"everef"` or `"esi"`); EVE Ref runs also write
+`historyWindowEnd` (last day of the window), `historyDaysUsed`,
+`historyDaysMissing` (window days that could not be used) and
+`historyCarriedForward` (rows kept from the previous publish at volume 0); an ESI
+run removes those four. Consumers should read this first and skip the
 download when `generatedAt` has not moved.
 
 ### `noHistoryTypes.json`
@@ -162,7 +199,7 @@ reappears within a week instead of being written off permanently.
 | Workflow | Cron | Why |
 |---|---|---|
 | `market-orders.yml` | hourly at :07 | ESI regenerates orders every 300s, but GitHub's `schedule` has a 5-minute floor and routinely runs 10–20 minutes late under load. Sub-15-minute cadence is unreliable regardless of the cron, and structural opportunities do not move within an hour. The `:07` offset avoids the heavily contended top of the hour. |
-| `market-history.yml` | daily at 03:40 UTC | ESI history only changes daily. |
+| `market-history.yml` | daily at 03:40 UTC | History only changes daily. With EVE Ref as the source the time of day no longer matters (a day is complete about 2 days after its date). |
 
 Both accept `workflow_dispatch` for an on-demand refresh.
 
@@ -200,7 +237,9 @@ Python 3, standard library only:
 ```sh
 python3 sweep_orders.py            # writes jitaSnapshot.json + jitaDepth.json + meta.json
 python3 build_repro_candidates.py  # needs the snapshot; writes reproCandidates.json
-python3 sweep_history.py           # needs the snapshot; writes jitaHistory.json
+python3 sweep_history_everef.py    # needs the snapshot; writes jitaHistory.json from EVE Ref (the daily default)
+python3 sweep_history.py           # same file from ESI, one request per type (the fallback)
+python3 -m unittest discover -p "test_*.py"   # unit tests, no network
 ```
 
 `build_repro_candidates.py` fetches the SDE slice from the sibling repo but
@@ -209,13 +248,18 @@ without touching the market at all — useful for tuning without a full sweep.
 
 Environment overrides: `REGION_ID`, `STATION_ID`, `OUT_DIR`, `CONCURRENCY`,
 `MIN_TYPES`, `WINDOW_DAYS`, `DEPTH_LEVELS`, `SDE_BASE`, `EXCLUDED_CATEGORIES`,
-`MIN_CEILING_ISK`, `ESI_USER_AGENT`.
+`MIN_CEILING_ISK`, `ESI_USER_AGENT`; for the EVE Ref history script also
+`EVEREF_USER_AGENT`, `MAX_MISSING_DAYS`, `MAX_LAG_DAYS`, `MIN_KEPT_RATIO`.
 
 ## Data source
 
-CCP's public ESI. No authentication, no API key, no third-party aggregator.
+Orders: CCP's public ESI. Daily history: EVE Ref's public daily archives
+(`data.everef.net`, a third-party mirror of ESI market history) with ESI as the
+fallback. No authentication and no API key anywhere.
 
 ```
 GET https://esi.evetech.net/latest/markets/10000002/orders/?order_type=all&page=N
-GET https://esi.evetech.net/latest/markets/10000002/history/?type_id=T
+GET https://esi.evetech.net/latest/markets/10000002/history/?type_id=T                    (fallback only)
+GET https://data.everef.net/market-history/totals.json
+GET https://data.everef.net/market-history/YYYY/market-history-YYYY-MM-DD.csv.bz2
 ```
