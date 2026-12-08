@@ -1,8 +1,11 @@
-# market-history.yml — v1.1 — Last updated 2026-12-08
+# market-history.yml — v1.2 — Last updated 2026-12-08
+#
+# v1.2: cron moved 03:40 -> 11:20 UTC. ESI publishes the previous day's history at about 11:05 UTC, so a 03:40 run
+# of the ESI fallback was always one day behind. EVE Ref stays the default source and is unaffected by the time.
 #
 # v1.1: history comes from EVE Ref's daily archives (sweep_history_everef.py, 31 requests, about a minute) instead of ~18,000
 # ESI requests. The ESI sweep stays: it runs automatically when EVE Ref cannot give a complete window, and on demand with
-# source=esi. The 03:40 UTC cron time no longer matters (EVE Ref days are complete about 2 days after their date).
+# source=esi. The cron time does not matter for EVE Ref (days are complete about 2 days after their date).
 #
 # Daily trailing-30-day traded volume and median price for every type currently
 # on the Jita 4-4 book. Runs daily because history only changes daily. The default
@@ -21,7 +24,7 @@ name: Refresh Jita history
 
 on:
   schedule:
-    - cron: "40 3 * * *"
+    - cron: "20 11 * * *"
   workflow_dispatch:
     inputs:
       source:
