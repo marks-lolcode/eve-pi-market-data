@@ -1,4 +1,8 @@
-# market-history.yml — v1.0 — Last updated 2026-08-06
+# market-history.yml — v1.1 — Last updated 2026-12-08
+#
+# v1.1: history comes from EVE Ref's daily archives (sweep_history_everef.py, 31 requests, about a minute) instead of ~18,000
+# ESI requests. The ESI sweep stays: it runs automatically when EVE Ref cannot give a complete window, and on demand with
+# source=esi. The 03:40 UTC cron time no longer matters (EVE Ref days are complete about 2 days after their date).
 #
 # Daily trailing-30-day traded volume and median price for every type currently
 # on the Jita 4-4 book. Runs daily because ESI's history data only changes
@@ -18,6 +22,12 @@ on:
   schedule:
     - cron: "40 3 * * *"
   workflow_dispatch:
+    inputs:
+      source:
+        description: "everef (default: EVE Ref daily archives, ~1 min) or esi (one request per type, ~10 min)"
+        default: "everef"
+        type: choice
+        options: [everef, esi]
 
 permissions:
   contents: write
@@ -39,8 +49,18 @@ jobs:
           git checkout origin/data -- market/
           ls -la market/
 
+      # EVE Ref first (31 requests). If it cannot produce a complete window the ESI sweep runs instead, so history never goes stale.
       - name: Sweep history
-        run: python3 sweep_history.py
+        env:
+          SOURCE: ${{ github.event.inputs.source || 'everef' }}
+        run: |
+          if [ "$SOURCE" = "everef" ]; then
+            if python3 sweep_history_everef.py; then
+              exit 0
+            fi
+            echo "::warning::EVE Ref history failed; falling back to the ESI sweep"
+          fi
+          python3 sweep_history.py
 
       - name: Publish to data branch
         run: |

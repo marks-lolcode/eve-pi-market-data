@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-# sweep_history.py — v1.2 — Last updated 2026-11-18
+# sweep_history.py — v1.3 — Last updated 2026-12-08
+#
+# v1.3: now the FALLBACK and the `source=esi` path; the daily run uses sweep_history_everef.py (EVE Ref archives, 31 requests).
+# meta.json gains historySource ("esi" here, "everef" there) and drops the EVE-Ref-only keys.
 #
 # v1.2: avgDailyVolume is the units traded in the WINDOW_DAYS CALENDAR days before today (today-WINDOW_DAYS .. yesterday; ESI never lists today) divided by WINDOW_DAYS (3 decimals).
 # ESI omits days with no trades, so the old mean of the last 30 RECORDS overstated thin markets (one sale in 30 days
@@ -256,7 +259,10 @@ def main():
         "historyVolumeBasis": "calendar",
         "historyColumns": HISTORY_COLUMNS,
         "historySeconds": round(time.time() - started, 1),
+        "historySource": "esi",
     })
+    for stale in ("historyWindowEnd", "historyDaysUsed", "historyDaysMissing", "historyCarriedForward"):
+        meta.pop(stale, None)   # keys only the EVE Ref run writes
     with open(meta_path, "w") as f:
         json.dump(meta, f, indent=2)
 

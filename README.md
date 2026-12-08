@@ -137,6 +137,26 @@ median of the last 30 records. A type with history but no trade in the window
 is published with volume 0. Types ESI has no history for are **omitted, not
 zeroed** — "never traded" and "traded nothing today" are different facts.
 
+**Source.** The daily run reads EVE Ref's market-history archives
+(`sweep_history_everef.py`: 30 day files of ~0.6 MB plus `totals.json`, about a
+minute) instead of one ESI request per type (~18,000 requests, ~10 minutes).
+Checked against ESI for 60 sampled types over the same window: identical.
+Differences from the ESI sweep:
+
+- The window is the 30 calendar days ending at the newest *complete* EVE Ref day
+  (`meta.historyWindowEnd`), normally 2 days behind today. A day counts as
+  complete when its `totals.json` count is at least 80% of the recent median day
+  and the archive has exactly that many rows (EVE Ref writes a day partial and
+  amends it for about 2 days).
+- `medianPrice` is the median over the days the type traded inside the window.
+- A type on the book with no trade in the window keeps its previous published
+  `medianPrice` at volume 0 (`meta.historyCarriedForward`); with no previous row
+  it is omitted.
+- If EVE Ref cannot give a window with at most 2 unusable days, or fewer than
+  5,000 types, the script exits non-zero and the workflow runs the ESI sweep
+  (`sweep_history.py`) instead. `workflow_dispatch` takes `source=esi` to force it.
+- `meta.historySource` is `"everef"` or `"esi"`.
+
 ### `meta.json`
 
 Provenance and a freshness stamp for both files: `generatedAt`,
@@ -162,7 +182,7 @@ reappears within a week instead of being written off permanently.
 | Workflow | Cron | Why |
 |---|---|---|
 | `market-orders.yml` | hourly at :07 | ESI regenerates orders every 300s, but GitHub's `schedule` has a 5-minute floor and routinely runs 10–20 minutes late under load. Sub-15-minute cadence is unreliable regardless of the cron, and structural opportunities do not move within an hour. The `:07` offset avoids the heavily contended top of the hour. |
-| `market-history.yml` | daily at 03:40 UTC | ESI history only changes daily. |
+| `market-history.yml` | daily at 03:40 UTC | History only changes daily. With EVE Ref as the source the time of day no longer matters (a day is complete about 2 days after its date). |
 
 Both accept `workflow_dispatch` for an on-demand refresh.
 
