@@ -199,7 +199,7 @@ reappears within a week instead of being written off permanently.
 | Workflow | Cron | Why |
 |---|---|---|
 | `market-orders.yml` | hourly at :07 | ESI regenerates orders every 300s, but GitHub's `schedule` has a 5-minute floor and routinely runs 10–20 minutes late under load. Sub-15-minute cadence is unreliable regardless of the cron, and structural opportunities do not move within an hour. The `:07` offset avoids the heavily contended top of the hour. |
-| `market-history.yml` | daily at 03:40 UTC | History only changes daily. With EVE Ref as the source the time of day no longer matters (a day is complete about 2 days after its date). |
+| `market-history.yml` | daily at 11:20 UTC | History only changes daily. ESI publishes the previous day at about 11:05 UTC, so the ESI fallback lands on fresh data. With EVE Ref as the source the time of day does not matter (a day is complete about 2 days after its date). |
 
 Both accept `workflow_dispatch` for an on-demand refresh.
 
