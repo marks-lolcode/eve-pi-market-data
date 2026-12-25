@@ -32,6 +32,7 @@
 # means a filter that is cutting too hard shows up as a distribution rather than
 # as an empty sheet.
 
+import http.client
 import json
 import os
 import sys
@@ -58,26 +59,36 @@ CANDIDATE_COLUMNS = ["typeID", "portionSize", "bestAsk", "materialValue",
 
 
 FETCH_ATTEMPTS = 5
+FETCH_TIMEOUT_S = 60     # per request
+FETCH_DEADLINE_S = 150   # per fetch_json call, all attempts and backoff included
 
 
 def fetch_json(url):
     # Retry transient failures (5xx, 429, network). raw.githubusercontent.com
     # returns 503 "Backend.max_conn reached" under load; one such response must
     # not kill the whole sweep. Other 4xx are real errors and fail immediately.
+    # Bounded: each call gives up after FETCH_DEADLINE_S in total, so three
+    # sequential fetches stay well inside the workflow's 10 minute job cap.
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    deadline = time.monotonic() + FETCH_DEADLINE_S
     for attempt in range(1, FETCH_ATTEMPTS + 1):
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             if e.code != 429 and e.code < 500:
                 raise
             err = "HTTP %d" % e.code
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            cause = e
+        # OSError covers URLError, TimeoutError (socket.timeout on older Pythons)
+        # and ConnectionError; HTTPException covers truncated bodies; ValueError
+        # covers a JSON body cut off mid-transfer.
+        except (OSError, http.client.HTTPException, ValueError) as e:
             err = repr(e)
-        if attempt == FETCH_ATTEMPTS:
-            raise RuntimeError("fetch failed after %d attempts: %s (%s)" % (attempt, url, err))
+            cause = e
         delay = 5 * 2 ** (attempt - 1)
+        if attempt == FETCH_ATTEMPTS or time.monotonic() + delay > deadline:
+            raise RuntimeError("fetch failed after %d attempts: %s (%s)" % (attempt, url, err)) from cause
         print("fetch retry %d/%d in %ds: %s (%s)" % (attempt, FETCH_ATTEMPTS, delay, url, err),
               file=sys.stderr)
         time.sleep(delay)
