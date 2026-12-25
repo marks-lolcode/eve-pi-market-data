@@ -3,3 +3,5 @@
 market/
 # PI order dumps; appended to the `pi-orders-archive` branch by the orders workflow.
 archive/
+# Compiled Python bytecode from local runs and tests.
+__pycache__/
