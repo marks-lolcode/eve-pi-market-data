@@ -47,7 +47,7 @@ concurrency:
 jobs:
   sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -91,7 +91,12 @@ jobs:
       # continue-on-error, and a broken append then went unnoticed for three
       # weeks (the run stayed green) - a missed hour is a gap in the order
       # history, which PIX uses for fills and reprices, so it should be loud.
+      # timeout-minutes: a normal append takes seconds, but on 2026-12-25 the
+      # `git fetch origin pi-orders-archive` stalled for 7 minutes with no output
+      # (run 51816958236). Cap the step so a stall fails loudly instead of
+      # holding the shared market-data-publish concurrency group.
       - name: Append PI orders to archive branch
+        timeout-minutes: 4
         run: |
           set -e
           f=$(find archive/orders -name '*.json.gz' -type f | head -n 1)
